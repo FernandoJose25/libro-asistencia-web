@@ -33,12 +33,25 @@ export default async function AlumnosPage() {
         detalleNombre[a.id] = { apellidos: a.apellidos, nombres: a.nombres, orden: a.orden ?? 0 };
     });
 
-    const filas = (reporte || []).map((f: any) => ({
-        ...f,
-        apellidos: detalleNombre[f.alumno_id]?.apellidos ?? null,
-        nombres: detalleNombre[f.alumno_id]?.nombres ?? null,
-        orden: detalleNombre[f.alumno_id]?.orden ?? 0
-    })) as FilaReporteAlumno[];
+    // Distingue "no tienes grupos" de "tus grupos existen pero están vacíos",
+    // para no mandar al profesor a "crear un curso" cuando ya lo creó y solo
+    // le falta agregar alumnos dentro.
+    const { data: gruposTodos, count: totalGrupos } = await supabase
+        .from('grupos')
+        .select('id, nombre, activo', { count: 'exact' });
+    // Los grupos desactivados en Grupos no salen en este reporte (la vista no
+    // filtra por activo).
+    const gruposActivos = (gruposTodos || []).filter((g) => g.activo);
+    const idsActivos = new Set(gruposActivos.map((g) => g.id));
+
+    const filas = (reporte || [])
+        .filter((f: any) => idsActivos.has(f.grupo_id))
+        .map((f: any) => ({
+            ...f,
+            apellidos: detalleNombre[f.alumno_id]?.apellidos ?? null,
+            nombres: detalleNombre[f.alumno_id]?.nombres ?? null,
+            orden: detalleNombre[f.alumno_id]?.orden ?? 0
+        })) as FilaReporteAlumno[];
 
     // Fechas exactas de cada falta/tardanza, para poder mostrarlas como
     // evidencia si el alumno pregunta o reclama qué día faltó. Supabase
@@ -80,18 +93,11 @@ export default async function AlumnosPage() {
     const enRiesgo = filas.filter((f) => f.horas_falta_restantes <= 0).length;
     const inicial = (session.user.email || 'P')[0].toUpperCase();
 
-    // Distingue "no tienes grupos" de "tus grupos existen pero están vacíos",
-    // para no mandar al profesor a "crear un curso" cuando ya lo creó y solo
-    // le falta agregar alumnos dentro.
-    const { data: gruposTodos, count: totalGrupos } = await supabase
-        .from('grupos')
-        .select('id, nombre', { count: 'exact' });
-
-    // Para el modal de importar se usa la lista completa de grupos del
+    // Para el modal de importar se usa la lista completa de grupos activos del
     // profesor (no solo los que ya tienen alumnos con asistencia, como
     // "grupos" derivado de "filas"), para poder importar hacia un grupo
     // recién creado y vacío.
-    const gruposParaImportar = (gruposTodos || [])
+    const gruposParaImportar = gruposActivos
         .map((g) => ({ id: g.id, nombre: g.nombre }))
         .sort((a, b) => a.nombre.localeCompare(b.nombre));
 
