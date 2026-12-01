@@ -51,20 +51,28 @@ export function TrabajosClient({
   setParcial: (p: Parcial) => void;
 }) {
   const supabase = supabaseBrowser();
-  const [seleccionadoId, setSeleccionadoId] = useState<string | null>(null);
+  // Alumnos abiertos: al tocar uno se despliegan todos sus trabajos del
+  // parcial. Pueden quedar varios abiertos para no mover la lista al calificar.
+  const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
   const [nuevoTitulo, setNuevoTitulo] = useState('');
   const [nuevoParcial, setNuevoParcial] = useState<Parcial>(parcial);
   const [creando, setCreando] = useState(false);
   const [errorNuevo, setErrorNuevo] = useState('');
-  const [edicion, setEdicion] = useState<{ nombre: string; parcial: Parcial } | null>(null);
+  const [edicion, setEdicion] = useState<{ id: string; nombre: string; parcial: Parcial } | null>(null);
   const [errorEdicion, setErrorEdicion] = useState('');
   const [pendientes, setPendientes] = useState(0);
   const [errorGuardar, setErrorGuardar] = useState('');
 
   const trabajosDelParcial = trabajos.filter((t) => t.parcial === parcial);
-  // Sin uno elegido (o si se eligió en otro parcial) se muestra el más reciente.
-  const seleccionado =
-    trabajosDelParcial.find((t) => t.id === seleccionadoId) ?? trabajosDelParcial[trabajosDelParcial.length - 1] ?? null;
+
+  function alternarAlumno(id: string) {
+    setAbiertos((prev) => {
+      const copia = new Set(prev);
+      if (copia.has(id)) copia.delete(id);
+      else copia.add(id);
+      return copia;
+    });
+  }
 
   // Aviso del navegador si intenta salir con calificaciones aún enviándose.
   useEffect(() => {
@@ -82,11 +90,6 @@ export function TrabajosClient({
     setNuevoParcial(parcial);
     setEdicion(null);
   }, [parcial]);
-
-  function cambiarParcial(p: Parcial) {
-    setParcial(p);
-    setSeleccionadoId(null);
-  }
 
   async function crearTrabajo() {
     const nombre = nuevoTitulo.trim();
@@ -108,7 +111,6 @@ export function TrabajosClient({
     }
     setTrabajos((prev) => [...prev, data as Trabajo]);
     setParcial(nuevoParcial);
-    setSeleccionadoId(data.id);
     setNuevoTitulo('');
     setEdicion(null);
   }
@@ -129,7 +131,6 @@ export function TrabajosClient({
     setTrabajos((prev) => prev.map((x) => (x.id === t.id ? { ...x, nombre, parcial: edicion.parcial } : x)));
     setParcial(edicion.parcial);
     setNuevoParcial(edicion.parcial);
-    setSeleccionadoId(t.id);
     setEdicion(null);
   }
 
@@ -142,7 +143,6 @@ export function TrabajosClient({
     }
     setTrabajos((prev) => prev.filter((x) => x.id !== t.id));
     setNotas((prev) => new Map(Array.from(prev).filter(([, n]) => n.evaluacion_id !== t.id)));
-    setSeleccionadoId(null);
     setEdicion(null);
   }
 
@@ -190,10 +190,6 @@ export function TrabajosClient({
     }
   }
 
-  const notasDelSeleccionado = seleccionado ? alumnos.map((a) => notas.get(claveNota(a.id, seleccionado.id))) : [];
-  const calificados = notasDelSeleccionado.filter(Boolean).length;
-  const noEntregaron = notasDelSeleccionado.filter((n) => n?.no_entrego).length;
-
   return (
     <div className="flex-1 overflow-y-auto overscroll-y-contain">
       <div className="max-w-[920px] mx-auto px-4 md:px-8 pt-5 md:pt-7 pb-10">
@@ -212,7 +208,7 @@ export function TrabajosClient({
         </header>
 
         <div className="mb-4">
-          <SelectorParcial valor={parcial} onCambiar={cambiarParcial} />
+          <SelectorParcial valor={parcial} onCambiar={setParcial} />
         </div>
 
         <section className="bg-white border border-border rounded-card mb-4">
@@ -268,107 +264,98 @@ export function TrabajosClient({
             {trabajosDelParcial.length === 0 ? (
               <p className="text-sm text-inkSoft">Aún no hay trabajos en el parcial {parcial}. Agrega el primero arriba.</p>
             ) : (
-              <div className="flex flex-wrap gap-2">
+              <ul>
                 {trabajosDelParcial.map((t) => {
-                  const activo = seleccionado?.id === t.id;
                   const hechos = alumnos.filter((a) => notas.has(claveNota(a.id, t.id))).length;
+                  if (edicion?.id === t.id) {
+                    return (
+                      <li key={t.id} className="py-2 border-b border-rule last:border-b-0">
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            guardarEdicion(t);
+                          }}
+                          className="flex flex-wrap items-end gap-2"
+                        >
+                          <label className="flex-1 min-w-[180px] flex flex-col gap-1 text-[12px] font-bold text-inkSoft">
+                            Título
+                            <input
+                              autoFocus
+                              value={edicion.nombre}
+                              onChange={(e) => setEdicion({ ...edicion, nombre: e.target.value })}
+                              maxLength={120}
+                              className="w-full px-3 py-2 border border-gold rounded-md text-[16px] sm:text-sm font-normal text-ink"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1 text-[12px] font-bold text-inkSoft">
+                            Parcial
+                            <select
+                              value={edicion.parcial}
+                              onChange={(e) => setEdicion({ ...edicion, parcial: Number(e.target.value) as Parcial })}
+                              className="px-3 py-2 border border-border rounded-md text-[16px] sm:text-sm font-normal text-ink bg-white"
+                            >
+                              {PARCIALES.map((p) => (
+                                <option key={p} value={p}>
+                                  Parcial {p}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <button type="submit" className="min-h-[40px] px-4 rounded-md bg-navy text-white text-sm font-semibold">
+                            Guardar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEdicion(null)}
+                            className="min-h-[40px] px-3 rounded-md border border-border text-sm"
+                          >
+                            Cancelar
+                          </button>
+                          {errorEdicion && <p className="w-full text-[12.5px] text-red">{errorEdicion}</p>}
+                        </form>
+                      </li>
+                    );
+                  }
                   return (
-                    <button
-                      key={t.id}
-                      onClick={() => {
-                        setSeleccionadoId(t.id);
-                        setEdicion(null);
-                      }}
-                      aria-pressed={activo}
-                      className={`max-w-full min-h-[40px] inline-flex items-center gap-2 px-3 rounded-[10px] border text-[13.5px] font-semibold ${
-                        activo ? 'bg-navy border-navy text-white' : 'bg-white border-border text-ink hover:bg-bg'
-                      }`}
-                    >
-                      <span className="truncate">{t.nombre}</span>
-                      <span className={`shrink-0 text-[11.5px] tabular-nums ${activo ? 'text-gold' : 'text-inkSoft'}`}>
+                    <li key={t.id} className="flex items-center gap-1 py-1 border-b border-rule last:border-b-0">
+                      <span className="flex-1 min-w-0 text-[14.5px] font-semibold break-words">{t.nombre}</span>
+                      <span className="shrink-0 pr-1 text-[12px] tabular-nums text-inkSoft" title="Alumnos calificados">
                         {hechos}/{alumnos.length}
                       </span>
-                    </button>
+                      <button
+                        onClick={() => {
+                          setEdicion({ id: t.id, nombre: t.nombre, parcial: t.parcial });
+                          setErrorEdicion('');
+                        }}
+                        title="Editar título o parcial"
+                        aria-label={`Editar ${t.nombre}`}
+                        className="w-10 h-10 shrink-0 flex items-center justify-center rounded-md text-inkSoft hover:text-ink hover:bg-bg"
+                      >
+                        <Icono nombre="lapiz" />
+                      </button>
+                      <button
+                        onClick={() => eliminarTrabajo(t)}
+                        title="Eliminar trabajo"
+                        aria-label={`Eliminar ${t.nombre}`}
+                        className="w-10 h-10 shrink-0 flex items-center justify-center rounded-md text-red hover:bg-red/10"
+                      >
+                        <Icono nombre="basura" />
+                      </button>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
             )}
           </div>
         </section>
 
-        {seleccionado && (
+        {trabajosDelParcial.length > 0 && (
           <section className="bg-white border border-border rounded-card">
             <div className="px-4 py-3 border-b border-border">
-              {edicion ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    guardarEdicion(seleccionado);
-                  }}
-                  className="flex flex-wrap items-end gap-2"
-                >
-                  <label className="flex-1 min-w-[180px] flex flex-col gap-1 text-[12px] font-bold text-inkSoft">
-                    Título
-                    <input
-                      autoFocus
-                      value={edicion.nombre}
-                      onChange={(e) => setEdicion({ ...edicion, nombre: e.target.value })}
-                      maxLength={120}
-                      className="w-full px-3 py-2 border border-gold rounded-md text-[16px] sm:text-sm font-normal text-ink"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-[12px] font-bold text-inkSoft">
-                    Parcial
-                    <select
-                      value={edicion.parcial}
-                      onChange={(e) => setEdicion({ ...edicion, parcial: Number(e.target.value) as Parcial })}
-                      className="px-3 py-2 border border-border rounded-md text-[16px] sm:text-sm font-normal text-ink bg-white"
-                    >
-                      {PARCIALES.map((p) => (
-                        <option key={p} value={p}>
-                          Parcial {p}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button type="submit" className="min-h-[40px] px-4 rounded-md bg-navy text-white text-sm font-semibold">
-                    Guardar
-                  </button>
-                  <button type="button" onClick={() => setEdicion(null)} className="min-h-[40px] px-3 rounded-md border border-border text-sm">
-                    Cancelar
-                  </button>
-                  {errorEdicion && <p className="w-full text-[12.5px] text-red">{errorEdicion}</p>}
-                </form>
-              ) : (
-                <div className="flex items-start gap-3">
-                  <div className="flex-1 min-w-0">
-                    <h2 className="font-display text-[22px] font-semibold leading-tight break-words">{seleccionado.nombre}</h2>
-                    <p className="text-[12.5px] text-inkSoft mt-0.5">
-                      Parcial {seleccionado.parcial} · {calificados} de {alumnos.length} calificados
-                      {noEntregaron > 0 && <> · <span className="text-red font-semibold">{noEntregaron} NE</span></>}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setEdicion({ nombre: seleccionado.nombre, parcial: seleccionado.parcial });
-                      setErrorEdicion('');
-                    }}
-                    title="Editar título o parcial"
-                    aria-label="Editar título o parcial"
-                    className="w-10 h-10 shrink-0 flex items-center justify-center rounded-md text-inkSoft hover:text-ink hover:bg-bg"
-                  >
-                    <Icono nombre="lapiz" />
-                  </button>
-                  <button
-                    onClick={() => eliminarTrabajo(seleccionado)}
-                    title="Eliminar trabajo"
-                    aria-label="Eliminar trabajo"
-                    className="w-10 h-10 shrink-0 flex items-center justify-center rounded-md text-red hover:bg-red/10"
-                  >
-                    <Icono nombre="basura" />
-                  </button>
-                </div>
-              )}
+              <h2 className="font-display text-[22px] font-semibold leading-tight">Alumnos</h2>
+              <p className="text-[12.5px] text-inkSoft mt-0.5">
+                Toca un alumno para ver y calificar sus trabajos del parcial {parcial}.
+              </p>
               <p className="text-[12px] text-inkSoft mt-2">
                 NE = no entregó · — = sin calificar · los dos cuentan como 0 en el promedio.{' '}
                 <span className={pendientes > 0 ? 'text-amber font-bold' : ''}>
@@ -384,35 +371,76 @@ export function TrabajosClient({
 
             <ol>
               {alumnos.map((a, i) => {
-                const valor = valorNotaTrabajo(notas.get(claveNota(a.id, seleccionado.id)));
                 const promedio = promedioTrabajos(a.id, trabajosDelParcial, notas);
+                // Sin entregar (NE) o sin calificar: lo que el alumno pregunta "qué me falta".
+                const faltan = trabajosDelParcial.filter((t) => {
+                  const n = notas.get(claveNota(a.id, t.id));
+                  return !n || n.no_entrego;
+                }).length;
+                const abierto = abiertos.has(a.id);
                 return (
-                  <li key={a.id} className="flex items-center border-b border-rule last:border-b-0">
-                    <span className="w-10 md:w-12 shrink-0 pr-2.5 text-right font-display text-[16px] text-inkSoft tabular-nums select-none">
-                      {i + 1}
-                    </span>
-                    <div className="flex-1 min-w-0 border-l-2 border-red/20 pl-3 pr-3 md:pr-4 py-2.5 flex items-center gap-3">
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[15.5px] leading-snug">{a.nombre}</div>
-                        <div className="text-[12px] text-inkSoft">
+                  <li key={a.id} className="border-b border-rule last:border-b-0">
+                    <button
+                      type="button"
+                      onClick={() => alternarAlumno(a.id)}
+                      aria-expanded={abierto}
+                      className="w-full flex items-center text-left hover:bg-black/[0.02]"
+                    >
+                      <span className="w-10 md:w-12 shrink-0 pr-2.5 text-right font-display text-[16px] text-inkSoft tabular-nums select-none">
+                        {i + 1}
+                      </span>
+                      <div className="flex-1 min-w-0 border-l-2 border-red/20 pl-3 pr-3 md:pr-4 py-2.5">
+                        <div className="text-[15.5px] leading-snug flex items-start gap-1.5">
+                          <span className={`mt-[5px] text-[10px] text-inkSoft transition-transform ${abierto ? 'rotate-90' : ''}`}>▶</span>
+                          <span className="min-w-0">{a.nombre}</span>
+                        </div>
+                        <div className="text-[12px] text-inkSoft pl-[16px]">
                           Promedio de trabajos del parcial: <b className="text-ink tabular-nums">{formatearNota(promedio)}</b>
+                          {faltan > 0 && (
+                            <>
+                              {' '}
+                              ·{' '}
+                              <span className="text-red font-semibold">
+                                le falta{faltan === 1 ? '' : 'n'} {faltan}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
-                      <select
-                        value={valor}
-                        onChange={(e) => calificar(a, seleccionado, e.target.value)}
-                        aria-label={`Calificación de ${a.nombre}`}
-                        className={`w-[5.25rem] shrink-0 min-h-[44px] px-2 rounded-[10px] border bg-white text-[16px] font-bold text-center tabular-nums ${
-                          valor === 'NE' ? 'text-red border-red/40' : valor === '' ? 'text-inkSoft border-border' : 'text-ink border-navy/30'
-                        }`}
-                      >
-                        {OPCIONES_NOTA_TRABAJO.map((o) => (
-                          <option key={o} value={o}>
-                            {o === '' ? '—' : o}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    </button>
+
+                    {abierto && (
+                      <div className="flex bg-bg/40 border-t border-rule">
+                        <span className="w-10 md:w-12 shrink-0" />
+                        <ul className="flex-1 min-w-0 border-l-2 border-red/20 pl-3 pr-3 md:pr-4 py-1.5">
+                          {trabajosDelParcial.map((t) => {
+                            const valor = valorNotaTrabajo(notas.get(claveNota(a.id, t.id)));
+                            const falta = valor === '' || valor === 'NE';
+                            return (
+                              <li key={t.id} className="flex items-center gap-3 py-1">
+                                <span className={`flex-1 min-w-0 text-[14px] leading-snug break-words ${falta ? 'text-red font-semibold' : 'text-ink'}`}>
+                                  {t.nombre}
+                                </span>
+                                <select
+                                  value={valor}
+                                  onChange={(e) => calificar(a, t, e.target.value)}
+                                  aria-label={`Calificación de ${a.nombre} en ${t.nombre}`}
+                                  className={`w-[5.25rem] shrink-0 min-h-[44px] px-2 rounded-[10px] border bg-white text-[16px] font-bold text-center tabular-nums ${
+                                    valor === 'NE' ? 'text-red border-red/40' : valor === '' ? 'text-inkSoft border-border' : 'text-ink border-navy/30'
+                                  }`}
+                                >
+                                  {OPCIONES_NOTA_TRABAJO.map((o) => (
+                                    <option key={o} value={o}>
+                                      {o === '' ? '—' : o}
+                                    </option>
+                                  ))}
+                                </select>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
                   </li>
                 );
               })}
